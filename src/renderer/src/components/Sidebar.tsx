@@ -1,15 +1,14 @@
 import logo from '../assets/logo.png'
-import { FileText, History, Printer, Settings, SlidersHorizontal, Users } from 'lucide-react'
+import { BookOpen, FileText, Printer, Settings, Users } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { CatalogMode } from '../lib/mode'
 import { modeTitle } from '../lib/mode'
 
-export type ViewKey = 'write' | 'print' | 'workers' | 'history' | 'calibration' | 'settings'
+export type ViewKey = 'write' | 'book' | 'dots' | 'workers' | 'settings'
 
 interface SidebarProps {
   active: ViewKey
   onSelect: (key: ViewKey) => void
-  pendingCount: number
   mode: CatalogMode
   onModeChange: (mode: CatalogMode) => void
 }
@@ -24,16 +23,15 @@ interface NavItem {
 export default function Sidebar({
   active,
   onSelect,
-  pendingCount,
   mode,
   onModeChange
 }: SidebarProps): JSX.Element {
   const items: NavItem[] = [
+    // Emitir cheque = cheques Banorte en la Epson. Las formas continuas por tandas ya no se usan.
     { key: 'write', label: 'Emitir Cheque', icon: FileText },
-    { key: 'print', label: 'Imprimir', icon: Printer, badge: pendingCount },
+    { key: 'book', label: 'Imprimir libro', icon: BookOpen },
+    { key: 'dots', label: 'Cheques puntos', icon: Printer },
     { key: 'workers', label: modeTitle(mode), icon: Users },
-    { key: 'history', label: 'Historial', icon: History },
-    { key: 'calibration', label: 'Calibración', icon: SlidersHorizontal },
     { key: 'settings', label: 'Ajustes', icon: Settings }
   ]
 

@@ -19,7 +19,7 @@ import {
   TableHeader,
   TableRow
 } from '@heroui/react'
-import { Search, Trash2, UserPlus, Users } from 'lucide-react'
+import { Download, Search, Trash2, Upload, UserPlus, Users } from 'lucide-react'
 import PageHeader from '../components/PageHeader'
 import { useDialogs } from '../components/Dialogs'
 import { errorMessage } from '../lib/errors'
@@ -120,6 +120,37 @@ export default function WorkersView({ mode }: WorkersViewProps): JSX.Element {
     }
   }
 
+  async function handleExport(): Promise<void> {
+    try {
+      const result = await window.api.people.export()
+      if (!result) return
+      await alert(
+        `Se guardaron ${result.trabajadores} trabajadores y ${result.ejidatarios} ejidatarios en:\n${result.path}\n\n` +
+          'Copia ese archivo a la otra computadora (USB, correo o WhatsApp) y ahí usa "Importar".',
+        { title: 'Lista exportada' }
+      )
+    } catch (err) {
+      await alert(errorMessage(err), { title: 'No se pudo exportar', tone: 'error' })
+    }
+  }
+
+  async function handleImport(): Promise<void> {
+    try {
+      const result = await window.api.people.import()
+      if (!result) return
+      await refresh()
+      const line = (label: string, r: { added: number; existing: number }): string =>
+        `${label}: ${r.added} agregado${r.added === 1 ? '' : 's'}, ${r.existing} ya estaba${r.existing === 1 ? '' : 'n'}.`
+      await alert(
+        `${line('Trabajadores', result.trabajadores)}\n${line('Ejidatarios', result.ejidatarios)}\n\n` +
+          'No se borró ni cambió a nadie de esta computadora.',
+        { title: 'Lista importada' }
+      )
+    } catch (err) {
+      await alert(errorMessage(err), { title: 'No se pudo importar', tone: 'error' })
+    }
+  }
+
   async function handleDelete(): Promise<void> {
     if (!editing) return
     const person = editing
@@ -139,6 +170,16 @@ export default function WorkersView({ mode }: WorkersViewProps): JSX.Element {
         icon={Users}
         title={modeTitle(mode)}
         subtitle={`${people.length} registrados. Haz clic en una fila para modificarla o eliminarla.`}
+        action={
+          <>
+            <Button variant="flat" radius="full" startContent={<Upload size={16} />} onPress={handleExport}>
+              Exportar
+            </Button>
+            <Button variant="flat" radius="full" startContent={<Download size={16} />} onPress={handleImport}>
+              Importar
+            </Button>
+          </>
+        }
       />
 
       <div className="mb-5 flex gap-3">

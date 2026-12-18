@@ -1,10 +1,21 @@
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from 'electron'
-import { copyFileSync } from 'node:fs'
+import { copyFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { is } from './env'
 import * as store from './store'
 import * as printing from './printing'
-import type { CalibrationSettings, NewCheckInput, PersonType, PrintableCheck } from '../shared/types'
+import { BOOK_SLOTS } from '../shared/sheetLayout'
+import * as sheetPrinting from './sheetPrinting'
+import type {
+  CalibrationSettings,
+  NewCheckInput,
+  NewSheetCheckInput,
+  PersonType,
+  PrintableCheck,
+  SheetCalibration,
+  SheetPrinterKind,
+  SheetPrintable
+} from '../shared/types'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -119,6 +130,81 @@ function registerIpcHandlers(): void {
   ipcMain.handle('print:testPage', async (_e, calibration: CalibrationSettings) => {
     // Dos formas seguidas: sirve para comprobar que el segundo cheque sale bien alineado.
     await printing.printChecks([printing.SAMPLE_CHECK, printing.SAMPLE_CHECK], calibration)
+  })
+
+  // ---------- Personas: pasar los catálogos a otra computadora ----------
+  ipcMain.handle('people:export', async () => {
+    if (!mainWindow) return null
+    const today = new Date().toISOString().slice(0, 10)
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: 'Guardar la lista de personas',
+      defaultPath: join(app.getPath('documents'), `personas-chequesapp-${today}.json`),
+      filters: [{ name: 'Lista de personas (ChequesApp)', extensions: ['json'] }]
+    })
+    if (result.canceled || !result.filePath) return null
+    const data = store.exportPeople()
+    writeFileSync(result.filePath, JSON.stringify(data, null, 2), 'utf-8')
+    return { path: result.filePath, trabajadores: data.trabajadores.length, ejidatarios: data.ejidatarios.length }
+  })
+  ipcMain.handle('people:import', async () => {
+    if (!mainWindow) return null
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Elige el archivo de personas',
+      filters: [{ name: 'Lista de personas (ChequesApp)', extensions: ['json'] }],
+      properties: ['openFile']
+    })
+    if (result.canceled || result.filePaths.length === 0) return null
+    return store.importPeople(readFileSync(result.filePaths[0], 'utf-8'))
+  })
+
+  // ---------- Cheques sueltos (Banorte, hoja por hoja) ----------
+  ipcMain.handle('sheet:list', (_e, personType?: PersonType) => store.listSheetChecks(personType))
+  ipcMain.handle('sheet:insert', (_e, input: NewSheetCheckInput) => store.insertSheetCheck(input))
+  ipcMain.handle('sheet:delete', (_e, id: string) => store.deleteSheetCheck(id))
+  ipcMain.handle('sheet:print', async (_e, printer: SheetPrinterKind, id: string) => {
+    const record = store.getSheetCheck(id)
+    await sheetPrinting.printSheetChecks([record], store.loadSheetCalibration(printer), store.loadCalibration())
+    store.markSheetCheckPrinted(id)
+    return store.getSheetCheck(id)
+  })
+  ipcMain.handle('sheet:printBook', async (_e, ids: (string | null)[]) => {
+    const records = ids.map((id) => (id ? store.getSheetCheck(id) : null))
+    await sheetPrinting.printBookSheet(records, store.loadSheetCalibration('book'), store.loadCalibration())
+    for (const r of records) if (r) store.markSheetCheckPrinted(r.id)
+  })
+  ipcMain.handle('sheet:testPrint', (_e, sheet: SheetCalibration) =>
+    sheet.printer === 'book'
+      ? sheetPrinting.printBookSheet(
+          Array(BOOK_SLOTS).fill(sheetPrinting.SHEET_SAMPLE),
+          sheet,
+          store.loadCalibration()
+        )
+      : sheetPrinting.printSheetChecks([sheetPrinting.SHEET_SAMPLE], sheet, store.loadCalibration())
+  )
+  ipcMain.handle('sheet:preview', (_e, printer: SheetPrinterKind, check: SheetPrintable | null, sheet?: SheetCalibration) =>
+    sheetPrinting.buildSheetPreviewHtml(
+      check ?? sheetPrinting.SHEET_SAMPLE,
+      sheet ?? store.loadSheetCalibration(printer),
+      store.loadCalibration()
+    )
+  )
+  ipcMain.handle('sheet:loadCalibration', (_e, printer: SheetPrinterKind) => store.loadSheetCalibration(printer))
+  ipcMain.handle('sheet:saveCalibration', (_e, printer: SheetPrinterKind, sheet: SheetCalibration) =>
+    store.saveSheetCalibration(printer, sheet)
+  )
+  ipcMain.handle('sheet:hasReference', () => sheetPrinting.hasSheetReference())
+  ipcMain.handle('sheet:pickReference', async () => {
+    if (!mainWindow) return false
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Escaneo de la hoja con el cheque (tamaño carta, de frente)',
+      filters: [{ name: 'Imágenes', extensions: ['png', 'jpg', 'jpeg'] }],
+      properties: ['openFile']
+    })
+    if (result.canceled || result.filePaths.length === 0) return false
+    const source = result.filePaths[0]
+    for (const ext of ['.png', '.jpg', '.jpeg']) rmSync(store.sheetReferenceImagePath(ext), { force: true })
+    copyFileSync(source, store.sheetReferenceImagePath(extname(source).toLowerCase()))
+    return true
   })
 
   ipcMain.handle(

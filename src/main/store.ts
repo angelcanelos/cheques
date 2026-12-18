@@ -9,9 +9,16 @@ import type {
   Ejidatario,
   HistoryFilters,
   NewCheckInput,
+  NewSheetCheckInput,
+  PeopleExportFile,
+  PeopleImportResult,
   PersonType,
+  SheetCalibration,
+  SheetPrinterKind,
+  SheetCheckRecord,
   Worker
 } from '../shared/types'
+import { normalizeSheetCalibration } from '../shared/sheetLayout'
 
 function getDataDir(): string {
   const dir = join(app.getPath('userData'), 'data')
@@ -459,4 +466,168 @@ export function saveCalibration(settings: CalibrationSettings): void {
 
 export function getReferenceImageDestPath(extension: string): string {
   return join(getDataDir(), `cheque_referencia${extension}`)
+}
+
+// ---------- Pasar personas a otra computadora (exportar / importar) ----------
+
+export function exportPeople(): PeopleExportFile {
+  const pick = (list: { name: string; active: boolean }[]) =>
+    list.map((p) => ({ name: p.name, active: p.active }))
+  return {
+    format: 'chequesapp-personas',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    trabajadores: pick(listAllWorkers()),
+    ejidatarios: pick(listAllEjidatarios())
+  }
+}
+
+type NamedEntry = { name?: unknown; active?: unknown }
+
+function mergePeople<T extends Worker | Ejidatario>(
+  current: T[],
+  incoming: unknown
+): { list: T[]; added: number; existing: number } {
+  const known = new Set(current.map((p) => p.name.trim().toLowerCase()))
+  const list = [...current]
+  let added = 0
+  let existing = 0
+  const now = new Date().toISOString()
+  for (const entry of Array.isArray(incoming) ? (incoming as NamedEntry[]) : []) {
+    if (typeof entry?.name !== 'string') continue
+    const name = entry.name.trim().toLocaleUpperCase('es-MX')
+    if (!name) continue
+    if (known.has(name.toLowerCase())) {
+      existing += 1
+      continue
+    }
+    known.add(name.toLowerCase())
+    list.push({ id: randomUUID(), name, active: entry.active !== false, createdAt: now } as T)
+    added += 1
+  }
+  return { list, added, existing }
+}
+
+/**
+ * Agrega a los catálogos las personas del archivo que todavía no existen (se comparan por
+ * nombre). No borra ni cambia a nadie de esta computadora.
+ */
+export function importPeople(raw: string): PeopleImportResult {
+  let data: Partial<PeopleExportFile>
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    throw new Error('El archivo no se pudo leer. Elige un archivo exportado desde ChequesApp.')
+  }
+  if (data?.format !== 'chequesapp-personas') {
+    throw new Error('Ese archivo no es una lista de personas exportada desde ChequesApp.')
+  }
+  const workers = mergePeople(loadWorkers(), data.trabajadores)
+  const ejidatarios = mergePeople(loadEjidatarios(), data.ejidatarios)
+  if (workers.added > 0) saveWorkers(workers.list)
+  if (ejidatarios.added > 0) saveEjidatarios(ejidatarios.list)
+  return {
+    trabajadores: { added: workers.added, existing: workers.existing },
+    ejidatarios: { added: ejidatarios.added, existing: ejidatarios.existing }
+  }
+}
+
+// ---------- Cheques sueltos (Banorte, hoja por hoja) ----------
+
+function loadSheetChecks(): SheetCheckRecord[] {
+  return readJson<SheetCheckRecord[]>('cheques-sueltos.json', [])
+}
+
+function saveSheetChecks(checks: SheetCheckRecord[]): void {
+  writeJson('cheques-sueltos.json', checks)
+}
+
+export function insertSheetCheck(input: NewSheetCheckInput): SheetCheckRecord {
+  if (!input.personName.trim()) throw new Error('Falta el nombre.')
+  if (!(input.amountCents > 0)) throw new Error('El monto debe ser mayor a cero.')
+  const checks = loadSheetChecks()
+  const record: SheetCheckRecord = {
+    id: randomUUID(),
+    personId: input.personId,
+    personName: input.personName,
+    personType: input.personType,
+    amountCents: input.amountCents,
+    checkDate: input.checkDate,
+    concept: input.concept.trim(),
+    checkNumber: input.checkNumber.trim(),
+    createdAt: new Date().toISOString(),
+    printedAt: null,
+    printCount: 0,
+    ...(input.bookSlot ? { bookSlot: input.bookSlot } : {})
+  }
+  checks.push(record)
+  saveSheetChecks(checks)
+  return record
+}
+
+export function getSheetCheck(id: string): SheetCheckRecord {
+  const record = loadSheetChecks().find((c) => c.id === id)
+  if (!record) throw new Error('Cheque no encontrado.')
+  return record
+}
+
+export function listSheetChecks(personType?: PersonType): SheetCheckRecord[] {
+  return loadSheetChecks()
+    .filter((c) => !personType || c.personType === personType)
+    .sort((a, b) => b.checkDate.localeCompare(a.checkDate) || b.createdAt.localeCompare(a.createdAt))
+}
+
+export function markSheetCheckPrinted(id: string): void {
+  const checks = loadSheetChecks()
+  const record = checks.find((c) => c.id === id)
+  if (!record) return
+  record.printedAt = new Date().toISOString()
+  record.printCount += 1
+  saveSheetChecks(checks)
+}
+
+export function deleteSheetCheck(id: string): void {
+  saveSheetChecks(loadSheetChecks().filter((c) => c.id !== id))
+}
+
+/**
+ * Cada módulo guarda su calibración: "Cheques puntos" en el archivo de siempre y "Emitir cheque"
+ * (la Epson) en uno propio. La primera vez, la de la Epson sale de la que ya estaba (ahí se
+ * calibró la Epson antes de separarlos).
+ */
+const SHEET_CALIBRATION_FILES: Record<SheetPrinterKind, string> = {
+  dotMatrix: 'calibracion-cheques-sueltos.json',
+  inkjet: 'calibracion-cheques-epson.json',
+  book: 'calibracion-libro-epson.json'
+}
+
+export function loadSheetCalibration(printer: SheetPrinterKind): SheetCalibration {
+  const stored = readJson<Partial<SheetCalibration> | null>(SHEET_CALIBRATION_FILES[printer], null)
+  if (!stored && printer === 'inkjet') {
+    const previous = readJson<Partial<SheetCalibration> | null>(SHEET_CALIBRATION_FILES.dotMatrix, null)
+    if (previous) {
+      // Se guarda de una vez para que lo que se cambie después en "Cheques puntos" no la mueva.
+      const seeded = normalizeSheetCalibration(previous, 'inkjet')
+      writeJson(SHEET_CALIBRATION_FILES.inkjet, seeded)
+      return seeded
+    }
+  }
+  return normalizeSheetCalibration(stored, printer)
+}
+
+export function saveSheetCalibration(printer: SheetPrinterKind, settings: SheetCalibration): void {
+  writeJson(SHEET_CALIBRATION_FILES[printer], normalizeSheetCalibration(settings, printer))
+}
+
+/** Escaneo del cheque suelto que se muestra de fondo en la vista previa (no se imprime). */
+export function sheetReferenceImagePath(extension?: string): string {
+  return join(getDataDir(), `cheque_suelto_referencia${extension ?? '.png'}`)
+}
+
+export function findSheetReferenceImage(): string | null {
+  for (const ext of ['.png', '.jpg', '.jpeg']) {
+    const path = sheetReferenceImagePath(ext)
+    if (existsSync(path)) return path
+  }
+  return null
 }

@@ -3,7 +3,7 @@
  * con forma continua. Cada cheque ocupa UNA forma; el papel avanza exactamente el
  * largo de la forma entre cheques (acumulando el redondeo para que no se desfase).
  */
-import type { CalibrationSettings, CheckPrintData, FieldPosition, PrintLevel } from './types'
+import type { CalibrationSettings, CheckPrintData, FieldPosition, PrintLevel, SheetItem } from './types'
 
 const ESC = 0x1b
 const V_UNITS_PER_INCH = 216 // ESC J avanza en 1/216"
@@ -31,6 +31,11 @@ function pitch(fontSizePt: number): { command: number[]; charWidthMm: number } {
   if (fontSizePt >= 11) return { command: [ESC, 0x50, 0x12], charWidthMm: 25.4 / 10 } // 10 cpi
   if (fontSizePt >= 9) return { command: [ESC, 0x4d, 0x12], charWidthMm: 25.4 / 12 } // 12 cpi
   return { command: [ESC, 0x50, 0x0f], charWidthMm: 25.4 / 17.14 } // 17 cpi condensado
+}
+
+/** Ancho (mm) de un carácter de la impresora con ese tamaño de letra. */
+export function escpCharWidthMm(fontSizePt: number): number {
+  return pitch(fontSizePt).charWidthMm
 }
 
 function feed(units: number): number[] {
@@ -176,5 +181,42 @@ export function buildEscpJob(checks: CheckPrintData[], base: CalibrationSettings
     }
   })
 
+  return Uint8Array.from(bytes)
+}
+
+/**
+ * Cheques sueltos (hoja por hoja): cada cheque es una hoja que se mete a mano. Se escriben sus
+ * textos de arriba hacia abajo y al final se expulsa la hoja (salto de página).
+ * Las posiciones se miden desde donde la impresora deja cargada la hoja.
+ */
+export function buildEscpSheetJob(pages: SheetItem[][], calibration: CalibrationSettings): Uint8Array {
+  const bytes: number[] = []
+  for (const items of pages) {
+    bytes.push(...header(calibration))
+    let currentV = 0
+    const placed = items
+      .filter((it) => it.text.trim() !== '')
+      .map((it) => {
+        const p = pitch(it.fontSizePt)
+        const width = it.text.length * p.charWidthMm
+        const shift = it.align === 'center' ? width / 2 : it.align === 'right' ? width : 0
+        return {
+          pos: { xMm: it.xMm, yMm: it.yMm, fontSizePt: it.fontSizePt, bold: true, align: it.align },
+          text: it.text,
+          pitchCommand: p.command,
+          v: Math.max(0, Math.round((it.yMm / 25.4) * V_UNITS_PER_INCH)),
+          h: Math.round(((it.xMm - shift) / 25.4) * H_UNITS_PER_INCH)
+        }
+      })
+      .sort((a, b) => a.v - b.v || a.h - b.h)
+    for (const item of placed) {
+      if (item.v > currentV) {
+        bytes.push(...feed(item.v - currentV))
+        currentV = item.v
+      }
+      bytes.push(...writeText(item, calibration))
+    }
+    bytes.push(0x0d, 0x0c) // regresa el carro y expulsa la hoja
+  }
   return Uint8Array.from(bytes)
 }

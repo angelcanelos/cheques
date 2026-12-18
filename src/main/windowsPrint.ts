@@ -19,6 +19,35 @@ export async function resolveWindowsPrinter(calibration: CalibrationSettings): P
 
 export async function printWindowsHtml(html: string, calibration: CalibrationSettings): Promise<void> {
   const printerName = await resolveWindowsPrinter(calibration)
+  await printHtml(html, printerName, PAPERS[calibration.driverPaper].name)
+}
+
+/** Si no se eligió, la Epson L3250/L3251, otra Epson de tinta o la predeterminada. */
+export async function resolveInkjetPrinter(chosen: string): Promise<string | null> {
+  if (chosen) return chosen
+  const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } })
+  try {
+    await win.loadURL('data:text/html,<html></html>')
+    const printers = await win.webContents.getPrintersAsync()
+    // Hay varias Epson de tinta instaladas (L1250, L3250, L6370): primero la L3250/L3251.
+    const ink =
+      printers.find((p) => /L325\d/i.test(p.name)) ??
+      printers.find((p) => /\bL\d{4}\b/i.test(p.name) && !/lx-?\d{3}/i.test(p.name))
+    return (ink ?? printers.find((p) => p.isDefault))?.name ?? null
+  } finally {
+    if (!win.isDestroyed()) win.destroy()
+  }
+}
+
+/**
+ * Imprime una página HTML en la impresora indicada (o abre el cuadro de Windows si no hay).
+ * `pageSize` es una hoja conocida o una medida en mm.
+ */
+export async function printHtml(
+  html: string,
+  printerName: string | null,
+  pageSize: 'Letter' | 'A4' | { widthMm: number; heightMm: number }
+): Promise<void> {
   const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true } })
   try {
     await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
@@ -31,7 +60,10 @@ export async function printWindowsHtml(html: string, calibration: CalibrationSet
       printBackground: true,
       margins: { marginType: 'none' },
       landscape: false,
-      pageSize: PAPERS[calibration.driverPaper].name
+      pageSize:
+        typeof pageSize === 'string'
+          ? pageSize
+          : { width: Math.round(pageSize.widthMm * 1000), height: Math.round(pageSize.heightMm * 1000) }
     }
     if (printerName) options.deviceName = printerName
 

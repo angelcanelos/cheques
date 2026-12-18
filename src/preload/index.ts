@@ -5,8 +5,14 @@ import type {
   Ejidatario,
   HistoryFilters,
   NewCheckInput,
+  NewSheetCheckInput,
+  PeopleImportResult,
   PersonType,
   PrintableCheck,
+  SheetCalibration,
+  SheetPrinterKind,
+  SheetCheckRecord,
+  SheetPrintable,
   Worker
 } from '../shared/types'
 
@@ -50,6 +56,30 @@ const api = {
       ipcRenderer.invoke('calibration:pickReferenceImage'),
     referenceImageDataUrl: (settings?: CalibrationSettings): Promise<string | null> =>
       ipcRenderer.invoke('calibration:referenceImageDataUrl', settings)
+  },
+  people: {
+    /** null = se canceló. */
+    export: (): Promise<{ path: string; trabajadores: number; ejidatarios: number } | null> =>
+      ipcRenderer.invoke('people:export'),
+    import: (): Promise<PeopleImportResult | null> => ipcRenderer.invoke('people:import')
+  },
+  sheet: {
+    list: (personType?: PersonType): Promise<SheetCheckRecord[]> => ipcRenderer.invoke('sheet:list', personType),
+    insert: (input: NewSheetCheckInput): Promise<SheetCheckRecord> => ipcRenderer.invoke('sheet:insert', input),
+    delete: (id: string): Promise<void> => ipcRenderer.invoke('sheet:delete', id),
+    print: (printer: SheetPrinterKind, id: string): Promise<SheetCheckRecord> =>
+      ipcRenderer.invoke('sheet:print', printer, id),
+    testPrint: (sheet: SheetCalibration): Promise<void> => ipcRenderer.invoke('sheet:testPrint', sheet),
+    /** Una hoja del libro: un id por lugar (de arriba hacia abajo), null = se queda en blanco. */
+    printBook: (ids: (string | null)[]): Promise<void> => ipcRenderer.invoke('sheet:printBook', ids),
+    preview: (printer: SheetPrinterKind, check: SheetPrintable | null, sheet?: SheetCalibration): Promise<string> =>
+      ipcRenderer.invoke('sheet:preview', printer, check, sheet),
+    loadCalibration: (printer: SheetPrinterKind): Promise<SheetCalibration> =>
+      ipcRenderer.invoke('sheet:loadCalibration', printer),
+    saveCalibration: (printer: SheetPrinterKind, sheet: SheetCalibration): Promise<void> =>
+      ipcRenderer.invoke('sheet:saveCalibration', printer, sheet),
+    hasReference: (): Promise<boolean> => ipcRenderer.invoke('sheet:hasReference'),
+    pickReference: (): Promise<boolean> => ipcRenderer.invoke('sheet:pickReference')
   },
   print: {
     batch: (ids: string[]): Promise<number> => ipcRenderer.invoke('print:batch', ids),

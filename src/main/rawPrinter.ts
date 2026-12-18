@@ -66,29 +66,34 @@ Write-Output 'OK'
 `
 
 export async function sendRaw(printerName: string, data: Uint8Array): Promise<void> {
+  const dataPath = join(workDir(), 'job.prn')
+  writeFileSync(dataPath, data)
+  await runPowerShellScript('raw-print.ps1', PS_SCRIPT, ['-PrinterName', printerName, '-DataFile', dataPath])
+}
+
+function workDir(): string {
   const dir = join(app.getPath('temp'), 'cheques-app')
   mkdirSync(dir, { recursive: true })
-  const scriptPath = join(dir, 'raw-print.ps1')
-  const dataPath = join(dir, 'job.prn')
+  return dir
+}
+
+/** Escribe un archivo en la carpeta temporal de la app y regresa su ruta. */
+export function writeWorkFile(name: string, content: string): string {
+  const path = join(workDir(), name)
+  writeFileSync(path, content, 'utf-8')
+  return path
+}
+
+/** Corre un script de PowerShell; el script debe escribir OK al terminar bien. */
+export async function runPowerShellScript(name: string, script: string, args: string[]): Promise<void> {
+  const scriptPath = join(workDir(), name)
   // BOM UTF-8 para que Windows PowerShell 5.1 lea bien el script.
-  writeFileSync(scriptPath, '﻿' + PS_SCRIPT, 'utf-8')
-  writeFileSync(dataPath, data)
+  writeFileSync(scriptPath, '\ufeff' + script, 'utf-8')
 
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
       'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        scriptPath,
-        '-PrinterName',
-        printerName,
-        '-DataFile',
-        dataPath
-      ],
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, ...args],
       { windowsHide: true }
     )
     let stdout = ''

@@ -124,3 +124,164 @@ export interface HistoryFilters {
   dateTo?: string
   personType?: PersonType
 }
+
+// ---------- Módulo de cheques sueltos (Banorte, hoja por hoja) ----------
+
+/** Datos que se imprimen en el cheque Banorte: los del cheque y los del talón (izquierda). */
+export type SheetFieldKey =
+  | 'date'
+  | 'payeeName'
+  | 'amountNumeric'
+  | 'amountWords'
+  | 'stubDate'
+  | 'stubPayee'
+  | 'stubConcept'
+  | 'stubAmount'
+
+/** Renglón extra de un dato largo (p. ej. el nombre en el talón sigue hacia abajo). */
+export interface SheetLine2 {
+  xMm: number
+  yMm: number
+  maxWidthMm: number
+}
+
+export interface SheetField {
+  /** false = este dato no se imprime. */
+  enabled: boolean
+  /** X / Y de la esquina superior del texto, medidos desde la esquina superior izquierda de la hoja. */
+  xMm: number
+  yMm: number
+  fontSizePt: number
+  align: FieldAlign
+  /** Ancho disponible: si el texto no cabe pasa al siguiente renglón (o, si no hay, se hace más chico). */
+  maxWidthMm: number
+  /** Renglones de abajo, en orden, para cuando el texto no cabe en el primero. */
+  moreLines?: SheetLine2[]
+}
+
+/** Cómo se escribe la fecha: 16/12/2026, 16/DIC/2026 o 16 DE DICIEMBRE DE 2026. */
+export type SheetDateFormat = 'numeric' | 'short' | 'long'
+
+export interface SheetCalibration {
+  version: number
+  /**
+   * Ajuste extra cuando en Ajustes está el modo "Directo a la impresora": ahí la impresora cuenta
+   * desde donde deja cargada la hoja, no desde la orilla.
+   */
+  escpOffsetXMm: number
+  escpOffsetYMm: number
+  /** Hoja que se le pide al driver de Windows (la copia de prueba es tamaño carta). */
+  paper: DriverPaper
+  /** Ajuste general de este módulo (no usa los ajustes de las formas continuas). */
+  offsetXMm: number
+  offsetYMm: number
+  /** Ajuste extra solo para los datos del talón (la parte izquierda), además del general. */
+  stubOffsetXMm: number
+  stubOffsetYMm: number
+  dateFormat: SheetDateFormat
+  stubDateFormat: SheetDateFormat
+  /**
+   * 'thin': letra delgada, sin negrita ni refuerzo y con los números del importe más separados
+   * (se distinguen mejor en la de puntos). 'ajustes': la intensidad y negrita de Ajustes.
+   * La fuente y el modo siempre son los de Ajustes.
+   */
+  letterStyle: SheetLetterStyle
+  /** En qué impresora salen estos cheques. */
+  printer: SheetPrinterKind
+  inkjet: SheetInkjetSettings
+  fields: Record<SheetFieldKey, SheetField>
+}
+
+export type SheetLetterStyle = 'thin' | 'ajustes'
+/** 'dotMatrix': la de puntos (con el modo de Ajustes). 'inkjet': Epson de tinta, cheque parado. */
+/** 'book' = hoja del libro (3 cheques unidos) en la Epson, entra acostada como viene. */
+export type SheetPrinterKind = 'dotMatrix' | 'inkjet' | 'book'
+/** Qué orilla del cheque entra primero a la impresora (el cheque va parado, con el frente hacia ti). */
+export type SheetInkjetFeed = 'stubFirst' | 'chequeFirst' | 'topFirst'
+
+export interface SheetInkjetSettings {
+  /** '' = la primera Epson de tinta que encuentre (L3251…) o la predeterminada. */
+  printerName: string
+  /** Medidas del cheque (largo con talón × alto). */
+  chequeWidthMm: number
+  chequeHeightMm: number
+  /**
+   * Dónde queda la esquina de arriba a la izquierda del cheque real en las medidas de la copia
+   * (las posiciones se midieron sobre la copia). Negativo = el cheque empieza antes que la copia.
+   */
+  originXMm: number
+  originYMm: number
+  /**
+   * En el cheque real lo impreso va un poco inclinado respecto a sus orillas: mm que sube (−) o
+   * baja (+) por cada metro hacia la derecha.
+   */
+  skewYMmPerM: number
+  /** Ajuste extra en lo alto solo para el importe de la casilla $ (positivo = más abajo). */
+  amountOffsetYMm: number
+  feed: SheetInkjetFeed
+  /** Ajuste propio de la Epson, a lo largo (X) y a lo alto (Y) del cheque; positivo = derecha / abajo. */
+  offsetXMm: number
+  offsetYMm: number
+}
+
+export interface SheetCheckRecord {
+  id: string
+  personId: string
+  personName: string
+  personType: PersonType
+  amountCents: number
+  checkDate: string
+  concept: string
+  /** Número impreso en el cheque (opcional, solo para el registro). */
+  checkNumber: string
+  createdAt: string
+  /** null = se guardó pero todavía no se imprime. */
+  printedAt: string | null
+  printCount: number
+  /** Solo los del libro: en qué lugar de la hoja va (1 = el de arriba). */
+  bookSlot?: number
+}
+
+export interface NewSheetCheckInput {
+  personId: string
+  personName: string
+  personType: PersonType
+  amountCents: number
+  checkDate: string
+  concept: string
+  checkNumber: string
+  bookSlot?: number
+}
+
+/** Lo que se necesita para acomodar un cheque suelto en la hoja. */
+export interface SheetPrintable {
+  personName: string
+  amountCents: number
+  checkDate: string
+  concept: string
+}
+
+/** Archivo para pasar los catálogos de personas a otra computadora. */
+export interface PeopleExportFile {
+  format: 'chequesapp-personas'
+  version: 1
+  exportedAt: string
+  trabajadores: { name: string; active: boolean }[]
+  ejidatarios: { name: string; active: boolean }[]
+}
+
+export interface PeopleImportResult {
+  trabajadores: { added: number; existing: number }
+  ejidatarios: { added: number; existing: number }
+}
+
+/** Un texto ya acomodado en la hoja (con el ajuste general incluido). */
+export interface SheetItem {
+  text: string
+  xMm: number
+  yMm: number
+  fontSizePt: number
+  align: FieldAlign
+  /** Espacio extra entre letras (los importes, con la letra delgada). */
+  letterSpacingMm?: number
+}
